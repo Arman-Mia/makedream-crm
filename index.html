@@ -144,6 +144,10 @@
             <i class="fa-solid fa-plus text-xs"></i> Add New Lead
           </button>
 
+          <button onclick="redistributeLeadsToActivePool()" id="btn-redistribute-top" class="px-4 py-2.5 bg-amber-500 hover:bg-amber-600 active:scale-95 text-white rounded-2xl text-xs font-bold flex items-center gap-2 transition shadow-md shadow-amber-200 hidden">
+            <i class="fa-solid fa-shuffle text-xs"></i> Redistribute Leads
+          </button>
+
           <button onclick="triggerExcelUpload()" id="btn-import-top" class="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-2xl text-xs font-bold flex items-center gap-2 transition shadow-md shadow-emerald-200">
             <i class="fa-solid fa-file-excel text-xs"></i> Import Excel
           </button>
@@ -280,14 +284,19 @@
 
         <!-- TAB 4: TEAM & REVENUE MANAGEMENT (ADMIN ONLY) -->
         <div id="tab-team" class="hidden space-y-6">
-          <div class="flex justify-between items-center bg-white p-6 rounded-3xl border border-slate-200 shadow-xs">
+          <div class="flex flex-col sm:flex-row justify-between sm:items-center gap-4 bg-white p-6 rounded-3xl border border-slate-200 shadow-xs">
             <div>
               <h3 class="text-base font-bold text-slate-900">Sales Team Revenue Performance & Credentials</h3>
               <p class="text-xs text-slate-500 mt-0.5">Monitor revenue generation per salesperson and manage password security. (Pabitra & Farzana are excluded from lead distribution.)</p>
             </div>
-            <button onclick="openAddTeamModal()" class="px-5 py-3 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-2xl text-xs font-bold flex items-center gap-2 shadow-md shadow-indigo-200 transition">
-              <i class="fa-solid fa-user-plus"></i> Add New Salesman
-            </button>
+            <div class="flex flex-wrap gap-3">
+              <button onclick="redistributeLeadsToActivePool()" class="px-5 py-3 bg-amber-500 hover:bg-amber-600 active:scale-95 text-white rounded-2xl text-xs font-bold flex items-center gap-2 shadow-md shadow-amber-200 transition">
+                <i class="fa-solid fa-shuffle"></i> Redistribute All Leads
+              </button>
+              <button onclick="openAddTeamModal()" class="px-5 py-3 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-2xl text-xs font-bold flex items-center gap-2 shadow-md shadow-indigo-200 transition">
+                <i class="fa-solid fa-user-plus"></i> Add New Salesman
+              </button>
+            </div>
           </div>
 
           <div class="grid grid-cols-1 md:grid-cols-3 gap-6" id="team-cards-container">
@@ -500,7 +509,6 @@
     ];
 
     const REMOVED_USER_IDS = ['atif', 'maitali'];
-    // Exclude Pabitra and Farzana from receiving any leads
     const EXCLUDED_LEAD_USERS = ['pabitra', 'farzana'];
 
     function isExcludedFromLeads(user) {
@@ -514,8 +522,8 @@
       return teamUsers.filter(u => u.role === 'exec' && !isExcludedFromLeads(u));
     }
 
-    let teamUsers = JSON.parse(localStorage.getItem('md_crm_users_v11')) || DEFAULT_USERS;
-    let leadsData = JSON.parse(localStorage.getItem('md_crm_leads_v11')) || [];
+    let teamUsers = JSON.parse(localStorage.getItem('md_crm_users_v12')) || DEFAULT_USERS;
+    let leadsData = JSON.parse(localStorage.getItem('md_crm_leads_v12')) || [];
 
     function setSyncStatus(text, isLoading = true) {
       const banner = document.getElementById('sync-status-banner');
@@ -543,7 +551,7 @@
             cloudLeads.push(doc.data());
           });
           leadsData = cloudLeads;
-          localStorage.setItem('md_crm_leads_v11', JSON.stringify(leadsData));
+          localStorage.setItem('md_crm_leads_v12', JSON.stringify(leadsData));
           if (currentUser) {
             renderAllViews();
           }
@@ -561,7 +569,7 @@
           });
           if (cloudUsers.length > 0) {
             teamUsers = cloudUsers;
-            localStorage.setItem('md_crm_users_v11', JSON.stringify(teamUsers));
+            localStorage.setItem('md_crm_users_v12', JSON.stringify(teamUsers));
             initLoginUserDropdown();
             populateAssigneeFilter();
             populateNewLeadAssigneeDropdown();
@@ -577,7 +585,7 @@
     }
 
     function saveSingleLeadToCloud(lead) {
-      localStorage.setItem('md_crm_leads_v11', JSON.stringify(leadsData));
+      localStorage.setItem('md_crm_leads_v12', JSON.stringify(leadsData));
       if (isCloudEnabled && db) {
         setSyncStatus("Saving to cloud...");
         db.collection("leads").doc(lead['Lead ID']).set(lead, { merge: true })
@@ -590,7 +598,7 @@
     }
 
     function saveTeamUserToCloud(user) {
-      localStorage.setItem('md_crm_users_v11', JSON.stringify(teamUsers));
+      localStorage.setItem('md_crm_users_v12', JSON.stringify(teamUsers));
       if (isCloudEnabled && db) {
         setSyncStatus("Updating team...");
         db.collection("team_users").doc(user.id).set(user, { merge: true })
@@ -610,6 +618,11 @@
             const docSnap = await docRef.get();
             if (!docSnap.exists) {
               await docRef.set(u);
+            } else if (u.id === 'shivam' || u.id === 'vishal') {
+              const data = docSnap.data();
+              if (data.role !== 'exec') {
+                await docRef.set({ role: 'exec' }, { merge: true });
+              }
             }
           }
         } catch (err) {
@@ -658,6 +671,7 @@
           teamNavBtn.classList.remove('hidden');
           document.getElementById('filter-assignee').classList.remove('hidden');
           document.getElementById('btn-import-top').classList.remove('hidden');
+          document.getElementById('btn-redistribute-top').classList.remove('hidden');
           document.getElementById('admin-assign-box').classList.remove('hidden');
           document.getElementById('btn-delete-lead').classList.remove('hidden');
           document.getElementById('admin-new-assign-group').classList.remove('hidden');
@@ -665,6 +679,7 @@
           teamNavBtn.classList.add('hidden');
           document.getElementById('filter-assignee').classList.add('hidden');
           document.getElementById('btn-import-top').classList.add('hidden');
+          document.getElementById('btn-redistribute-top').classList.add('hidden');
           document.getElementById('admin-assign-box').classList.add('hidden');
           document.getElementById('btn-delete-lead').classList.add('hidden');
           document.getElementById('admin-new-assign-group').classList.add('hidden');
@@ -931,7 +946,7 @@
             .then(() => setSyncStatus("Deleted & synced", false))
             .catch(err => console.log(err));
         }
-        localStorage.setItem('md_crm_leads_v11', JSON.stringify(leadsData));
+        localStorage.setItem('md_crm_leads_v12', JSON.stringify(leadsData));
         closeModal('modal-lead-detail');
         renderAllViews();
       }
@@ -968,6 +983,51 @@
       saveSingleLeadToCloud(newLead);
       closeModal('modal-add-lead');
       renderAllViews();
+    }
+
+    async function redistributeLeadsToActivePool() {
+      if (!currentUser || currentUser.role !== 'admin') return;
+      const pool = getAssignableSalesUsers();
+      if (pool.length === 0) {
+        alert("No active sales users in pool (Pabitra & Farzana are excluded).");
+        return;
+      }
+      const names = pool.map(u => u.name).join(', ');
+      if (!confirm(`Reassign all ${leadsData.length} leads equally among: ${names}?`)) return;
+
+      setSyncStatus("Redistributing leads...");
+      const updated = leadsData.map((lead, idx) => ({
+        ...lead,
+        assigned_to: pool[idx % pool.length].id
+      }));
+
+      leadsData = updated;
+      localStorage.setItem('md_crm_leads_v12', JSON.stringify(leadsData));
+      renderAllViews();
+
+      if (isCloudEnabled && db && updated.length > 0) {
+        const CHUNK_SIZE = 400;
+        try {
+          for (let i = 0; i < updated.length; i += CHUNK_SIZE) {
+            const chunk = updated.slice(i, i + CHUNK_SIZE);
+            const batch = db.batch();
+            chunk.forEach(item => {
+              const ref = db.collection("leads").doc(item['Lead ID']);
+              batch.set(ref, { assigned_to: item.assigned_to }, { merge: true });
+            });
+            await batch.commit();
+            setSyncStatus(`Synced ${Math.min(i + CHUNK_SIZE, updated.length)}/${updated.length}...`);
+          }
+          setSyncStatus("All leads redistributed!", false);
+          alert(`Successfully redistributed ${updated.length} leads among ${names}!`);
+        } catch (err) {
+          console.error(err);
+          setSyncStatus("Redistribute error", false);
+          alert("Could not sync all batches to Firebase.");
+        }
+      } else {
+        alert(`Redistributed ${updated.length} leads locally among ${names}!`);
+      }
     }
 
     function triggerExcelUpload() {
@@ -1018,9 +1078,8 @@
               const leadId = rawId || ('KOL-IMP-' + String(Date.now() + idx).slice(-7));
               const existing = leadMap.get(leadId);
 
-              const assigneeId = existing && !isExcludedFromLeads({ id: existing.assigned_to, name: existing.assigned_to })
-                ? existing.assigned_to
-                : assignablePool[batchPayloads.length % assignablePool.length];
+              // Always divide evenly across active pool (excluding Pabitra & Farzana)
+              const assigneeId = assignablePool[batchPayloads.length % assignablePool.length];
 
               const newLeadObj = {
                 "Lead ID": leadId,
@@ -1043,7 +1102,7 @@
           });
 
           leadsData = Array.from(leadMap.values());
-          localStorage.setItem('md_crm_leads_v11', JSON.stringify(leadsData));
+          localStorage.setItem('md_crm_leads_v12', JSON.stringify(leadsData));
           renderAllViews();
 
           if (isCloudEnabled && db && batchPayloads.length > 0) {
@@ -1145,7 +1204,7 @@
       if (!currentUser || currentUser.role !== 'admin') return;
       if (confirm('Are you sure you want to remove this salesman?')) {
         teamUsers = teamUsers.filter(u => u.id !== userId);
-        localStorage.setItem('md_crm_users_v11', JSON.stringify(teamUsers));
+        localStorage.setItem('md_crm_users_v12', JSON.stringify(teamUsers));
 
         if (isCloudEnabled && db) {
           db.collection("team_users").doc(userId).delete().catch(err => console.log(err));
