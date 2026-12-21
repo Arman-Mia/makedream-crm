@@ -136,6 +136,10 @@
         </div>
 
         <div class="flex items-center gap-3 flex-wrap">
+          <span id="sync-status-banner" class="hidden px-3 py-2 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-2xl text-xs font-bold flex items-center gap-2">
+            <i class="fa-solid fa-sync fa-spin"></i> <span id="sync-status-text">Syncing...</span>
+          </span>
+
           <button onclick="openNewLeadModal()" class="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-2xl text-xs font-bold flex items-center gap-2 transition shadow-md shadow-indigo-200">
             <i class="fa-solid fa-plus text-xs"></i> Add New Lead
           </button>
@@ -279,7 +283,7 @@
           <div class="flex justify-between items-center bg-white p-6 rounded-3xl border border-slate-200 shadow-xs">
             <div>
               <h3 class="text-base font-bold text-slate-900">Sales Team Revenue Performance & Credentials</h3>
-              <p class="text-xs text-slate-500 mt-0.5">Monitor revenue generation per salesperson and manage password security.</p>
+              <p class="text-xs text-slate-500 mt-0.5">Monitor revenue generation per salesperson and manage password security. (Pabitra & Farzana are excluded from lead distribution.)</p>
             </div>
             <button onclick="openAddTeamModal()" class="px-5 py-3 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-2xl text-xs font-bold flex items-center gap-2 shadow-md shadow-indigo-200 transition">
               <i class="fa-solid fa-user-plus"></i> Add New Salesman
@@ -339,7 +343,7 @@
         </div>
 
         <div id="admin-new-assign-group" class="hidden">
-          <label class="block font-bold text-slate-700 mb-1.5 uppercase tracking-wider">Assign To Salesman</label>
+          <label class="block font-bold text-slate-700 mb-1.5 uppercase tracking-wider">Assign To Salesman (Excludes Pabitra & Farzana)</label>
           <select id="new-lead-assignee" class="w-full p-3.5 bg-slate-50 border border-slate-200 rounded-2xl font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"></select>
         </div>
 
@@ -462,7 +466,7 @@
     </div>
   </div>
 
-  <!-- JAVASCRIPT & OPTIMIZED REALTIME CLOUD SYNC LOGIC -->
+  <!-- JAVASCRIPT & REALTIME CLOUD SYNC LOGIC -->
   <script>
     const firebaseConfig = {
       apiKey: "AIzaSyDcdMdXbskL1YVkXkd14_zCEEqIG4OFP3g",
@@ -484,7 +488,7 @@
         db = firebase.firestore();
         isCloudEnabled = true;
       }
-    } catch(e) {
+    } catch (e) {
       console.log("Running on LocalStorage fallback mode.");
     }
 
@@ -496,14 +500,40 @@
     ];
 
     const REMOVED_USER_IDS = ['atif', 'maitali'];
+    // Exclude Pabitra and Farzana from receiving any leads
+    const EXCLUDED_LEAD_USERS = ['pabitra', 'farzana'];
 
-    let teamUsers = JSON.parse(localStorage.getItem('md_crm_users_v10')) || DEFAULT_USERS;
-    let leadsData = JSON.parse(localStorage.getItem('md_crm_leads_v10')) || [];
+    function isExcludedFromLeads(user) {
+      if (!user) return true;
+      const id = String(user.id || '').toLowerCase();
+      const name = String(user.name || '').toLowerCase();
+      return EXCLUDED_LEAD_USERS.some(ex => id === ex || id.includes(ex) || name.includes(ex));
+    }
 
-    // FULL REAL-TIME SYNC ACROSS ALL DEVICES
+    function getAssignableSalesUsers() {
+      return teamUsers.filter(u => u.role === 'exec' && !isExcludedFromLeads(u));
+    }
+
+    let teamUsers = JSON.parse(localStorage.getItem('md_crm_users_v11')) || DEFAULT_USERS;
+    let leadsData = JSON.parse(localStorage.getItem('md_crm_leads_v11')) || [];
+
+    function setSyncStatus(text, isLoading = true) {
+      const banner = document.getElementById('sync-status-banner');
+      const label = document.getElementById('sync-status-text');
+      if (!banner || !label) return;
+      label.innerText = text;
+      banner.classList.remove('hidden');
+      const icon = banner.querySelector('i');
+      if (icon) {
+        icon.className = isLoading ? 'fa-solid fa-sync fa-spin' : 'fa-solid fa-check-circle text-emerald-600';
+      }
+      if (!isLoading) {
+        setTimeout(() => banner.classList.add('hidden'), 3000);
+      }
+    }
+
     function initCloudSync() {
       if (isCloudEnabled && db) {
-        // Prevent duplicate listeners
         if (unsubLeads) unsubLeads();
         if (unsubUsers) unsubUsers();
 
@@ -513,7 +543,7 @@
             cloudLeads.push(doc.data());
           });
           leadsData = cloudLeads;
-          localStorage.setItem('md_crm_leads_v10', JSON.stringify(leadsData));
+          localStorage.setItem('md_crm_leads_v11', JSON.stringify(leadsData));
           if (currentUser) {
             renderAllViews();
           }
@@ -531,7 +561,7 @@
           });
           if (cloudUsers.length > 0) {
             teamUsers = cloudUsers;
-            localStorage.setItem('md_crm_users_v10', JSON.stringify(teamUsers));
+            localStorage.setItem('md_crm_users_v11', JSON.stringify(teamUsers));
             initLoginUserDropdown();
             populateAssigneeFilter();
             populateNewLeadAssigneeDropdown();
@@ -547,20 +577,28 @@
     }
 
     function saveSingleLeadToCloud(lead) {
-      localStorage.setItem('md_crm_leads_v10', JSON.stringify(leadsData));
+      localStorage.setItem('md_crm_leads_v11', JSON.stringify(leadsData));
       if (isCloudEnabled && db) {
-        db.collection("leads").doc(lead['Lead ID']).set(lead, { merge: true }).catch(err => console.log(err));
+        setSyncStatus("Saving to cloud...");
+        db.collection("leads").doc(lead['Lead ID']).set(lead, { merge: true })
+          .then(() => setSyncStatus("Synced live", false))
+          .catch(err => {
+            console.error(err);
+            setSyncStatus("Sync error", false);
+          });
       }
     }
 
     function saveTeamUserToCloud(user) {
-      localStorage.setItem('md_crm_users_v10', JSON.stringify(teamUsers));
+      localStorage.setItem('md_crm_users_v11', JSON.stringify(teamUsers));
       if (isCloudEnabled && db) {
-        db.collection("team_users").doc(user.id).set(user, { merge: true }).catch(err => console.log(err));
+        setSyncStatus("Updating team...");
+        db.collection("team_users").doc(user.id).set(user, { merge: true })
+          .then(() => setSyncStatus("Team synced", false))
+          .catch(err => console.error(err));
       }
     }
 
-    // Remove Atif & Maitali from Firestore and add Shivam & Vishal WITHOUT overwriting existing passwords
     async function seedInitialUsersToCloud() {
       if (isCloudEnabled && db) {
         try {
@@ -580,7 +618,6 @@
       }
     }
 
-    // Start real-time sync immediately on load so login dropdown & data stay fresh across all devices
     seedInitialUsersToCloud().then(() => {
       initCloudSync();
     });
@@ -668,8 +705,8 @@
 
     function populateNewLeadAssigneeDropdown() {
       const select = document.getElementById('new-lead-assignee');
-      const sales = teamUsers.filter(u => u.role === 'exec');
-      select.innerHTML = sales.map(s => `<option value="${s.id}">${s.name}</option>`).join('');
+      const assignable = getAssignableSalesUsers();
+      select.innerHTML = assignable.map(s => `<option value="${s.id}">${s.name}</option>`).join('');
     }
 
     function renderAllViews() {
@@ -685,7 +722,7 @@
       document.getElementById('nav-lead-count').innerText = accessible.length;
 
       document.getElementById('dash-high-priority').innerText = accessible.filter(l => l['Lead Priority'] === 'High').length;
-      
+
       const wonLeads = accessible.filter(l => l.crm_status === 'Closed / Won');
       document.getElementById('dash-won-deals').innerText = wonLeads.length;
 
@@ -782,6 +819,9 @@
         const sLeads = leadsData.filter(l => l.assigned_to === s.id);
         const wonLeads = sLeads.filter(l => l.crm_status === 'Closed / Won');
         const sRevenue = wonLeads.reduce((sum, l) => sum + (Number(l.revenue) || 0), 0);
+        const excludedTag = isExcludedFromLeads(s)
+          ? `<span class="text-[10px] font-extrabold bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full">No Leads</span>`
+          : `<span class="text-[10px] font-extrabold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">Active Pool</span>`;
 
         return `
           <div class="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-4 hover:shadow-md transition">
@@ -791,7 +831,10 @@
                   ${s.name.substring(0, 2).toUpperCase()}
                 </div>
                 <div>
-                  <h4 class="font-bold text-slate-900 text-base">${s.name}</h4>
+                  <div class="flex items-center gap-2">
+                    <h4 class="font-bold text-slate-900 text-base">${s.name}</h4>
+                    ${excludedTag}
+                  </div>
                   <p class="text-xs text-slate-500 font-semibold mt-0.5">Assigned Leads: <strong class="text-slate-800">${sLeads.length}</strong></p>
                 </div>
               </div>
@@ -841,8 +884,9 @@
       document.getElementById('update-lead-calling-notes').value = lead['Calling Update'] || '';
 
       if (currentUser.role === 'admin') {
+        const assignable = getAssignableSalesUsers();
         const select = document.getElementById('detail-assignee-select');
-        select.innerHTML = teamUsers.filter(u => u.role === 'exec').map(u => `
+        select.innerHTML = assignable.map(u => `
           <option value="${u.id}" ${lead.assigned_to === u.id ? 'selected' : ''}>${u.name}</option>
         `).join('');
       }
@@ -882,21 +926,26 @@
       if (confirm('Are you sure you want to delete this lead?')) {
         leadsData = leadsData.filter(l => l['Lead ID'] !== selectedLeadId);
         if (isCloudEnabled && db) {
-          db.collection("leads").doc(selectedLeadId).delete().catch(err => console.log(err));
+          setSyncStatus("Deleting lead...");
+          db.collection("leads").doc(selectedLeadId).delete()
+            .then(() => setSyncStatus("Deleted & synced", false))
+            .catch(err => console.log(err));
         }
-        localStorage.setItem('md_crm_leads_v10', JSON.stringify(leadsData));
+        localStorage.setItem('md_crm_leads_v11', JSON.stringify(leadsData));
         closeModal('modal-lead-detail');
         renderAllViews();
       }
     }
 
     function openNewLeadModal() {
+      populateNewLeadAssigneeDropdown();
       document.getElementById('modal-add-lead').classList.remove('hidden');
     }
 
     function saveNewLead(e) {
       e.preventDefault();
-      let assignedToUser = currentUser.id;
+      const assignable = getAssignableSalesUsers();
+      let assignedToUser = assignable[0] ? assignable[0].id : currentUser.id;
       if (currentUser.role === 'admin') {
         assignedToUser = document.getElementById('new-lead-assignee').value;
       }
@@ -927,7 +976,7 @@
       document.getElementById('excel-file-input').click();
     }
 
-    // EXCEL IMPORT WITH CHUNKY BATCH SYNC TO PREVENT LAG AND ENSURE CLOUD SYNC
+    // EXCEL IMPORT WITH ROUND-ROBIN DISTRIBUTION (EXCLUDING PABITRA & FARZANA) + REALTIME CHUNKED SYNC
     function handleExcelImport(e) {
       const file = e.target.files[0];
       if (!file) return;
@@ -937,7 +986,7 @@
         try {
           const data = new Uint8Array(evt.target.result);
           const workbook = XLSX.read(data, { type: 'array' });
-          
+
           let targetSheetName = workbook.SheetNames[0];
           if (workbook.SheetNames.includes('Lead Database')) {
             targetSheetName = 'Lead Database';
@@ -951,67 +1000,87 @@
             return;
           }
 
-          let addedCount = 0;
-          const salesIds = teamUsers.filter(u => u.role === 'exec').map(u => u.id);
-          
-          // Process in chunks of 400 for maximum stability and speed
-          const chunks = [];
-          let currentChunk = null;
+          const assignablePool = getAssignableSalesUsers().map(u => u.id);
+          if (assignablePool.length === 0) {
+            alert("No eligible sales executives available for lead assignment (Pabitra & Farzana are excluded).");
+            return;
+          }
+
+          const batchPayloads = [];
+          const leadMap = new Map(leadsData.map(l => [l['Lead ID'], l]));
 
           importedRows.forEach((row, idx) => {
             const bName = row['Business Name'] || row['Business'] || row['Company Name'] || row['Name'] || '';
             const phone = row['Public Phone'] || row['Phone'] || row['Contact'] || row['Mobile'] || '';
-            
+
             if (bName && !String(bName).includes("KOLKATA METRO")) {
-              const leadId = row['Lead ID'] || ('KOL-IMP-' + String(Date.now() + idx).slice(-7));
+              const rawId = String(row['Lead ID'] || '').trim();
+              const leadId = rawId || ('KOL-IMP-' + String(Date.now() + idx).slice(-7));
+              const existing = leadMap.get(leadId);
+
+              const assigneeId = existing && !isExcludedFromLeads({ id: existing.assigned_to, name: existing.assigned_to })
+                ? existing.assigned_to
+                : assignablePool[batchPayloads.length % assignablePool.length];
+
               const newLeadObj = {
                 "Lead ID": leadId,
                 "Business Name": String(bName),
-                "Category": String(row['Category'] || 'General'),
-                "Address / Locality": String(row['Address / Locality'] || row['Address'] || row['Locality'] || ''),
-                "Public Phone": String(phone || ''),
-                "Website Status": String(row['Website Status'] || 'No Website'),
-                "Potential Service to Sell": String(row['Potential Service to Sell'] || row['Service'] || 'Digital Services'),
-                "Lead Priority": String(row['Lead Priority'] || row['Priority'] || 'Medium'),
-                "Auditor Notes": String(row['Auditor Notes'] || row['Notes'] || 'Imported via Excel sheet.'),
-                "assigned_to": salesIds[addedCount % salesIds.length],
-                "crm_status": "New Lead",
-                "revenue": Number(row['Revenue'] || row['Deal Value'] || 0)
+                "Category": String(row['Category'] || existing?.Category || 'General'),
+                "Address / Locality": String(row['Address / Locality'] || row['Address'] || row['Locality'] || existing?.['Address / Locality'] || ''),
+                "Public Phone": String(phone || existing?.['Public Phone'] || ''),
+                "Website Status": String(row['Website Status'] || existing?.['Website Status'] || 'No Website'),
+                "Potential Service to Sell": String(row['Potential Service to Sell'] || row['Service'] || existing?.['Potential Service to Sell'] || 'Digital Services'),
+                "Lead Priority": String(row['Lead Priority'] || row['Priority'] || existing?.['Lead Priority'] || 'Medium'),
+                "Auditor Notes": String(row['Auditor Notes'] || row['Notes'] || existing?.['Auditor Notes'] || 'Imported via Excel sheet.'),
+                "assigned_to": assigneeId,
+                "crm_status": existing?.crm_status || String(row['CRM Status'] || 'New Lead'),
+                "revenue": Number(row['Revenue'] || row['Deal Value'] || existing?.revenue || 0)
               };
 
-              leadsData.unshift(newLeadObj);
-              
-              if (isCloudEnabled && db) {
-                if (!currentChunk || currentChunk.length >= 400) {
-                  currentChunk = db.batch();
-                  chunks.push(currentChunk);
-                }
-                const docRef = db.collection("leads").doc(leadId);
-                currentChunk.set(docRef, newLeadObj, { merge: true });
-              }
-              addedCount++;
+              leadMap.set(leadId, newLeadObj);
+              batchPayloads.push(newLeadObj);
             }
           });
 
-          localStorage.setItem('md_crm_leads_v10', JSON.stringify(leadsData));
-          
-          if (isCloudEnabled && db && chunks.length > 0) {
+          leadsData = Array.from(leadMap.values());
+          localStorage.setItem('md_crm_leads_v11', JSON.stringify(leadsData));
+          renderAllViews();
+
+          if (isCloudEnabled && db && batchPayloads.length > 0) {
+            const CHUNK_SIZE = 400;
+            const chunks = [];
+            for (let i = 0; i < batchPayloads.length; i += CHUNK_SIZE) {
+              chunks.push(batchPayloads.slice(i, i + CHUNK_SIZE));
+            }
+
+            setSyncStatus(`Syncing 0/${batchPayloads.length} leads...`);
+            let syncedCount = 0;
             let promiseChain = Promise.resolve();
-            chunks.forEach(chunk => {
-              promiseChain = promiseChain.then(() => chunk.commit());
+
+            chunks.forEach((chunk) => {
+              promiseChain = promiseChain.then(() => {
+                const batch = db.batch();
+                chunk.forEach((item) => {
+                  const docRef = db.collection("leads").doc(item['Lead ID']);
+                  batch.set(docRef, item, { merge: true });
+                });
+                return batch.commit().then(() => {
+                  syncedCount += chunk.length;
+                  setSyncStatus(`Syncing ${syncedCount}/${batchPayloads.length} leads...`);
+                });
+              });
             });
 
             promiseChain.then(() => {
-              alert(`Successfully imported and synced ${addedCount} leads to Firebase Cloud!`);
-              renderAllViews();
-            }).catch(err => {
+              setSyncStatus(`Synced ${batchPayloads.length} leads to all devices`, false);
+              alert(`Successfully imported, divided, and synced ${batchPayloads.length} leads across all devices!`);
+            }).catch((err) => {
               console.error(err);
-              alert("Imported successfully with minor cloud delay.");
-              renderAllViews();
+              setSyncStatus("Partial sync error", false);
+              alert("Imported locally, but some cloud batches failed. Check Firestore rules/console.");
             });
           } else {
-            alert(`Successfully imported ${addedCount} leads!`);
-            renderAllViews();
+            alert(`Successfully imported and divided ${batchPayloads.length} leads!`);
           }
         } catch (err) {
           console.error("Excel Import Error:", err);
@@ -1076,8 +1145,8 @@
       if (!currentUser || currentUser.role !== 'admin') return;
       if (confirm('Are you sure you want to remove this salesman?')) {
         teamUsers = teamUsers.filter(u => u.id !== userId);
-        localStorage.setItem('md_crm_users_v10', JSON.stringify(teamUsers));
-        
+        localStorage.setItem('md_crm_users_v11', JSON.stringify(teamUsers));
+
         if (isCloudEnabled && db) {
           db.collection("team_users").doc(userId).delete().catch(err => console.log(err));
         }
