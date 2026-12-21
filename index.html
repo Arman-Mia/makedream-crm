@@ -462,7 +462,7 @@
     </div>
   </div>
 
-  <!-- JAVASCRIPT & OPTIMIZED CLOUD SYNC LOGIC -->
+  <!-- JAVASCRIPT & OPTIMIZED REALTIME CLOUD SYNC LOGIC -->
   <script>
     const firebaseConfig = {
       apiKey: "AIzaSyDcdMdXbskL1YVkXkd14_zCEEqIG4OFP3g",
@@ -475,6 +475,8 @@
 
     let db = null;
     let isCloudEnabled = false;
+    let unsubLeads = null;
+    let unsubUsers = null;
 
     try {
       if (firebaseConfig.apiKey !== "AIzaSyDummyKeyForDemoMakeDreamAgency") {
@@ -488,80 +490,100 @@
 
     const DEFAULT_USERS = [
       { id: 'admin', name: 'Super Admin', role: 'admin', pass: 'Admin@1947' },
-      { id: 'atif', name: 'Atif', role: 'exec', pass: 'atif123' },
       { id: 'farzana', name: 'Farzana', role: 'exec', pass: 'farzana123' },
-      { id: 'maitali', name: 'Maitali', role: 'exec', pass: 'maitali123' }
+      { id: 'shivam', name: 'Shivam', role: 'exec', pass: 'shivam123' },
+      { id: 'vishal', name: 'Vishal', role: 'exec', pass: 'vishal123' }
     ];
 
-    let teamUsers = JSON.parse(localStorage.getItem('md_crm_users_v9')) || DEFAULT_USERS;
-    let leadsData = JSON.parse(localStorage.getItem('md_crm_leads_v9')) || [];
+    const REMOVED_USER_IDS = ['atif', 'maitali'];
 
-    // OPTIMIZED REALTIME LISTENERS (Debounced / Render on data change)
+    let teamUsers = JSON.parse(localStorage.getItem('md_crm_users_v10')) || DEFAULT_USERS;
+    let leadsData = JSON.parse(localStorage.getItem('md_crm_leads_v10')) || [];
+
+    // FULL REAL-TIME SYNC ACROSS ALL DEVICES
     function initCloudSync() {
       if (isCloudEnabled && db) {
-        db.collection("leads").onSnapshot((snapshot) => {
-          let hasChanges = false;
-          snapshot.docChanges().forEach((change) => {
-            const leadDoc = change.doc.data();
-            const index = leadsData.findIndex(l => l['Lead ID'] === leadDoc['Lead ID']);
-            if (change.type === "added" || change.type === "modified") {
-              if (index !== -1) {
-                leadsData[index] = leadDoc;
-              } else {
-                leadsData.unshift(leadDoc);
-              }
-              hasChanges = true;
-            }
-            if (change.type === "removed") {
-              leadsData = leadsData.filter(l => l['Lead ID'] !== leadDoc['Lead ID']);
-              hasChanges = true;
-            }
+        // Prevent duplicate listeners
+        if (unsubLeads) unsubLeads();
+        if (unsubUsers) unsubUsers();
+
+        unsubLeads = db.collection("leads").onSnapshot((snapshot) => {
+          const cloudLeads = [];
+          snapshot.forEach((doc) => {
+            cloudLeads.push(doc.data());
           });
-          if (hasChanges || leadsData.length === 0) {
-            localStorage.setItem('md_crm_leads_v9', JSON.stringify(leadsData));
+          leadsData = cloudLeads;
+          localStorage.setItem('md_crm_leads_v10', JSON.stringify(leadsData));
+          if (currentUser) {
             renderAllViews();
           }
+        }, (err) => {
+          console.error("Leads realtime sync error:", err);
         });
 
-        db.collection("team_users").onSnapshot((snapshot) => {
+        unsubUsers = db.collection("team_users").onSnapshot((snapshot) => {
           const cloudUsers = [];
           snapshot.forEach((doc) => {
-            cloudUsers.push(doc.data());
+            const u = doc.data();
+            if (!REMOVED_USER_IDS.includes(u.id)) {
+              cloudUsers.push(u);
+            }
           });
           if (cloudUsers.length > 0) {
             teamUsers = cloudUsers;
-            localStorage.setItem('md_crm_users_v9', JSON.stringify(teamUsers));
+            localStorage.setItem('md_crm_users_v10', JSON.stringify(teamUsers));
             initLoginUserDropdown();
             populateAssigneeFilter();
             populateNewLeadAssigneeDropdown();
-            if (currentUser && currentUser.role === 'admin') renderTeam();
+            if (currentUser && currentUser.role === 'admin') {
+              renderTeam();
+              renderLeadsTable();
+            }
           }
+        }, (err) => {
+          console.error("Users realtime sync error:", err);
         });
       }
     }
 
     function saveSingleLeadToCloud(lead) {
-      localStorage.setItem('md_crm_leads_v9', JSON.stringify(leadsData));
+      localStorage.setItem('md_crm_leads_v10', JSON.stringify(leadsData));
       if (isCloudEnabled && db) {
         db.collection("leads").doc(lead['Lead ID']).set(lead, { merge: true }).catch(err => console.log(err));
       }
     }
 
     function saveTeamUserToCloud(user) {
-      localStorage.setItem('md_crm_users_v9', JSON.stringify(teamUsers));
+      localStorage.setItem('md_crm_users_v10', JSON.stringify(teamUsers));
       if (isCloudEnabled && db) {
         db.collection("team_users").doc(user.id).set(user, { merge: true }).catch(err => console.log(err));
       }
     }
 
-    function seedInitialUsersToCloud() {
+    // Remove Atif & Maitali from Firestore and add Shivam & Vishal WITHOUT overwriting existing passwords
+    async function seedInitialUsersToCloud() {
       if (isCloudEnabled && db) {
-        DEFAULT_USERS.forEach(u => {
-          db.collection("team_users").doc(u.id).set(u, { merge: true });
-        });
+        try {
+          for (const remId of REMOVED_USER_IDS) {
+            await db.collection("team_users").doc(remId).delete();
+          }
+          for (const u of DEFAULT_USERS) {
+            const docRef = db.collection("team_users").doc(u.id);
+            const docSnap = await docRef.get();
+            if (!docSnap.exists) {
+              await docRef.set(u);
+            }
+          }
+        } catch (err) {
+          console.log("User sync init error:", err);
+        }
       }
     }
-    seedInitialUsersToCloud();
+
+    // Start real-time sync immediately on load so login dropdown & data stay fresh across all devices
+    seedInitialUsersToCloud().then(() => {
+      initCloudSync();
+    });
 
     let currentUser = null;
     let selectedLeadId = null;
@@ -572,7 +594,9 @@
       select.innerHTML = teamUsers.map(u => `
         <option value="${u.id}">${u.name} (${u.role === 'admin' ? 'Super Admin' : 'Sales Executive'})</option>
       `).join('');
-      if (currentSelected) select.value = currentSelected;
+      if (currentSelected && teamUsers.some(u => u.id === currentSelected)) {
+        select.value = currentSelected;
+      }
     }
     initLoginUserDropdown();
 
@@ -612,7 +636,6 @@
         populateAssigneeFilter();
         populateNewLeadAssigneeDropdown();
         renderAllViews();
-        initCloudSync();
       } else {
         document.getElementById('login-error').classList.remove('hidden');
       }
@@ -861,7 +884,7 @@
         if (isCloudEnabled && db) {
           db.collection("leads").doc(selectedLeadId).delete().catch(err => console.log(err));
         }
-        localStorage.setItem('md_crm_leads_v9', JSON.stringify(leadsData));
+        localStorage.setItem('md_crm_leads_v10', JSON.stringify(leadsData));
         closeModal('modal-lead-detail');
         renderAllViews();
       }
@@ -970,7 +993,7 @@
             }
           });
 
-          localStorage.setItem('md_crm_leads_v9', JSON.stringify(leadsData));
+          localStorage.setItem('md_crm_leads_v10', JSON.stringify(leadsData));
           
           if (isCloudEnabled && db && chunks.length > 0) {
             let promiseChain = Promise.resolve();
@@ -1053,7 +1076,7 @@
       if (!currentUser || currentUser.role !== 'admin') return;
       if (confirm('Are you sure you want to remove this salesman?')) {
         teamUsers = teamUsers.filter(u => u.id !== userId);
-        localStorage.setItem('md_crm_users_v9', JSON.stringify(teamUsers));
+        localStorage.setItem('md_crm_users_v10', JSON.stringify(teamUsers));
         
         if (isCloudEnabled && db) {
           db.collection("team_users").doc(userId).delete().catch(err => console.log(err));
